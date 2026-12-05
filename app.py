@@ -4,7 +4,6 @@ import json
 import os
 import secrets
 import urllib.error
-import urllib.parse
 import urllib.request
 from functools import wraps
 from pathlib import Path
@@ -92,28 +91,54 @@ def save_allowed_users(user_ids: list[str]) -> None:
     _save_json(ALLOWED_USERS_FILE, cleaned)
 
 
+def _normalize_rules(raw_rules) -> list[dict]:
+    if not isinstance(raw_rules, list):
+        return []
+    rules = []
+    for item in raw_rules:
+        if not isinstance(item, dict):
+            continue
+        kw = str(item.get("keyword") or "").strip().lower()
+        rep = str(item.get("reply") or "").strip()
+        if kw and rep:
+            rules.append({"keyword": kw, "reply": rep})
+    return rules
+
+
 def get_bot_config() -> dict:
     data = _load_json(BOT_CONFIG_FILE, {})
     if not isinstance(data, dict):
         data = {}
     token = (str(data.get("bot_token") or "")).strip() or ENV_BOT_TOKEN
     reply_text = (str(data.get("auto_reply_text") or "")).strip() or (
-        f"স্বাগতম! {BRAND_TITLE} অটো-রিপ্লাই সিস্টেম সক্রিয় আছে।"
+        f"স্বাগতম! {BRAND_TITLE} অটো-রিপ্লাই সিস্টেম সক্রিয় আছে। আপনার মেসেজটি আমরা পেয়েছি।"
     )
     denied_text = (str(data.get("denied_text") or "")).strip() or (
         "দুঃখিত, আপনি সম্মতিপ্রাপ্ত তালিকায় নেই।"
     )
     enabled = bool(data.get("auto_reply_enabled", True))
+    rules = _normalize_rules(data.get("auto_reply_rules"))
     return {
         "bot_token": token,
         "auto_reply_enabled": enabled,
         "auto_reply_text": reply_text,
         "denied_text": denied_text,
+        "auto_reply_rules": rules,
     }
 
 
 def save_bot_config(cfg: dict) -> None:
     _save_json(BOT_CONFIG_FILE, cfg)
+
+
+def resolve_auto_reply(message_text: str, cfg: dict) -> str:
+    cleaned = (message_text or "").strip().lower()
+    for rule in cfg.get("auto_reply_rules", []):
+        kw = rule.get("keyword", "")
+        rep = rule.get("reply", "")
+        if kw and rep and kw in cleaned:
+            return rep
+    return cfg.get("auto_reply_text") or f"স্বাগতম! {BRAND_TITLE} সক্রিয় আছে।"
 
 
 def _tg_api_call(token: str, method: str, payload: dict) -> tuple[bool, dict]:
@@ -186,7 +211,7 @@ body {
 }
 .container {
   width: 100%;
-  max-width: 600px;
+  max-width: 640px;
 }
 .panel {
   background: var(--card);
@@ -361,8 +386,9 @@ input:focus, textarea:focus {
   display: flex;
   gap: 10px;
   margin-top: 12px;
+  flex-wrap: wrap;
 }
-.inline-form input { flex: 1; }
+.inline-form input { flex: 1; min-width: 140px; }
 .id-list {
   list-style: none;
   padding: 0;
@@ -375,13 +401,15 @@ input:focus, textarea:focus {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 10px 14px;
   border-radius: 12px;
   background: rgba(15, 23, 42, 0.95);
   border: 1px solid rgba(148, 163, 184, 0.2);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 14px;
 }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.rule-text { line-height: 1.4; word-break: break-word; }
 .empty-note {
   color: var(--muted);
   font-size: 14px;
@@ -502,13 +530,13 @@ DASHBOARD_TEMPLATE = """
       </div>
 
       <h1 class="brand-title">{{ brand_title }}</h1>
-      <p class="subtitle">এই ড্যাশবোর্ড পেজ থেকেই সম্মতিপ্রাপ্ত Telegram user ID এবং বট অটো-রিপ্লাই পরিচালনা করুন।</p>
+      <p class="subtitle">এই এক পেজ থেকেই সম্মতিপ্রাপ্ত Telegram user ID, বট টোকেন, Webhook এবং মেসেজ অটো-রিপ্লাই নিয়ন্ত্রণ করুন।</p>
 
       <div id="live-alert-box"></div>
 
       <div class="section-card">
         <h2 class="section-title">সম্মতিপ্রাপ্ত Telegram user ID</h2>
-        <p class="subtitle" style="margin-bottom: 10px;">বট শুধু এই তালিকায় থাকা এবং সম্মতি দেওয়া ব্যক্তিদের উত্তর দেবে।</p>
+        <p class="subtitle" style="margin-bottom: 10px;">বট শুধু এই তালিকায় থাকা এবং সম্মতি দেওয়া ব্যক্তিদের অটো-রিপ্লাই দেবে।</p>
 
         <form id="add-user-form" class="inline-form">
           <input type="text" id="tg-user-input" name="telegram_user_id" inputmode="numeric" pattern="[0-9]+" placeholder="যেমন: 7512014637" required>
@@ -520,7 +548,7 @@ DASHBOARD_TEMPLATE = """
 
       <div class="section-card">
         <h2 class="section-title">টেলিগ্রাম বট ও অটো-রিপ্লাই সেটিংস</h2>
-        <p class="subtitle" style="margin-bottom: 12px;">বট টোকেন সংরক্ষণ, অটো-রিপ্লাই বার্তা এবং Webhook সেটআপ করুন।</p>
+        <p class="subtitle" style="margin-bottom: 12px;">বট টোকেন বসিয়ে সেটিংস সেভ করুন এবং Webhook চালু করে অটো-রিপ্লাই সক্রিয় রাখুন।</p>
 
         <form id="bot-config-form">
           <div class="field">
@@ -530,11 +558,11 @@ DASHBOARD_TEMPLATE = """
 
           <div class="checkbox-row">
             <input type="checkbox" id="auto-reply-enabled" name="auto_reply_enabled" {{ 'checked' if bot_config.auto_reply_enabled else '' }}>
-            <label for="auto-reply-enabled" style="margin:0; cursor:pointer;">অটো-রিপ্লাই সক্রিয় রাখুন</label>
+            <label for="auto-reply-enabled" style="margin:0; cursor:pointer;">মেসেজ অটো-রিপ্লাই সক্রিয় রাখুন</label>
           </div>
 
           <div class="field">
-            <label for="auto-reply-text">সম্মতিপ্রাপ্ত ইউজারের জন্য অটো-রিপ্লাই মেসেজ</label>
+            <label for="auto-reply-text">ডিফল্ট অটো-রিপ্লাই মেসেজ (সম্মতিপ্রাপ্ত ইউজারদের জন্য)</label>
             <textarea id="auto-reply-text" name="auto_reply_text" required>{{ bot_config.auto_reply_text }}</textarea>
           </div>
 
@@ -549,11 +577,25 @@ DASHBOARD_TEMPLATE = """
           </div>
         </form>
       </div>
+
+      <div class="section-card">
+        <h2 class="section-title">কাস্টম কীওয়ার্ড অটো-রিপ্লাই (ঐচ্ছিক)</h2>
+        <p class="subtitle" style="margin-bottom: 10px;">মেসেজে নির্দিষ্ট শব্দ থাকলে আলাদা উত্তর পাঠাতে চাইলে কীওয়ার্ড ও রিপ্লাই যুক্ত করুন।</p>
+
+        <form id="add-rule-form" class="inline-form">
+          <input type="text" id="rule-keyword" placeholder="শব্দ/কমান্ড (যেমন: /start বা hi)" required>
+          <input type="text" id="rule-reply" placeholder="অটো-রিপ্লাই উত্তর" required>
+          <button type="submit" class="btn btn-sm">রূল যুক্ত করুন</button>
+        </form>
+
+        <div id="rules-container"></div>
+      </div>
     </div>
   </div>
 
   <script>
     let allowedUsers = {{ allowed_users | tojson }};
+    let replyRules = {{ bot_config.auto_reply_rules | tojson }};
 
     function showAlert(message, type = "success") {
       const box = document.getElementById("live-alert-box");
@@ -577,8 +619,25 @@ DASHBOARD_TEMPLATE = """
       }
       const items = allowedUsers.map(uid => `
         <li class="id-item">
-          <span>${escapeHtml(uid)}</span>
+          <span class="mono">${escapeHtml(uid)}</span>
           <button type="button" class="btn btn-sm btn-danger" onclick="removeUser('${escapeHtml(uid)}')">মুছুন</button>
+        </li>
+      `).join("");
+      container.innerHTML = `<ul class="id-list">${items}</ul>`;
+    }
+
+    function renderRulesList() {
+      const container = document.getElementById("rules-container");
+      if (!replyRules || replyRules.length === 0) {
+        container.innerHTML = `<p class="empty-note">কোনো কাস্টম কীওয়ার্ড রূল নেই। ডিফল্ট অটো-রিপ্লাই কাজ করবে।</p>`;
+        return;
+      }
+      const items = replyRules.map((r, idx) => `
+        <li class="id-item">
+          <div class="rule-text">
+            <strong class="mono">${escapeHtml(r.keyword)}</strong> → <span>${escapeHtml(r.reply)}</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-danger" onclick="removeRule(${idx})">মুছুন</button>
         </li>
       `).join("");
       container.innerHTML = `<ul class="id-list">${items}</ul>`;
@@ -620,13 +679,13 @@ DASHBOARD_TEMPLATE = """
       }
     }
 
-    document.getElementById("bot-config-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
+    async function persistBotConfig(customMsg = null) {
       const payload = {
         bot_token: document.getElementById("bot-token-input").value.trim(),
         auto_reply_enabled: document.getElementById("auto-reply-enabled").checked,
         auto_reply_text: document.getElementById("auto-reply-text").value,
-        denied_text: document.getElementById("denied-text").value.trim()
+        denied_text: document.getElementById("denied-text").value.trim(),
+        auto_reply_rules: replyRules
       };
       const res = await fetch("/api/bot-config", {
         method: "POST",
@@ -634,8 +693,35 @@ DASHBOARD_TEMPLATE = """
         body: JSON.stringify(payload)
       });
       const data = await res.json();
-      showAlert(data.message, data.ok ? "success" : "error");
+      if (data.ok && Array.isArray(data.auto_reply_rules)) {
+        replyRules = data.auto_reply_rules;
+        renderRulesList();
+      }
+      showAlert(customMsg || data.message, data.ok ? "success" : "error");
+    }
+
+    document.getElementById("bot-config-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await persistBotConfig();
     });
+
+    document.getElementById("add-rule-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const kwEl = document.getElementById("rule-keyword");
+      const repEl = document.getElementById("rule-reply");
+      const kw = kwEl.value.trim().toLowerCase();
+      const rep = repEl.value.trim();
+      if (!kw || !rep) return;
+      replyRules.push({ keyword: kw, reply: rep });
+      kwEl.value = "";
+      repEl.value = "";
+      await persistBotConfig("কাস্টম অটো-রিপ্লাই রূল যুক্ত ও সেভ হয়েছে।");
+    });
+
+    async function removeRule(index) {
+      replyRules = replyRules.filter((_, i) => i !== index);
+      await persistBotConfig("কাস্টম অটো-রিপ্লাই রূল মুছে ফেলা হয়েছে।");
+    }
 
     document.getElementById("set-webhook-btn").addEventListener("click", async () => {
       const webhookUrl = `${window.location.origin}/webhook`;
@@ -649,6 +735,7 @@ DASHBOARD_TEMPLATE = """
     });
 
     renderUsersList();
+    renderRulesList();
   </script>
 </body>
 </html>
@@ -798,14 +885,20 @@ def api_save_bot_config():
     enabled = bool(data.get("auto_reply_enabled", True))
     reply_text = str(data.get("auto_reply_text") or "").strip() or current["auto_reply_text"]
     denied_text = str(data.get("denied_text") or "").strip() or current["denied_text"]
+    rules = _normalize_rules(data.get("auto_reply_rules")) if "auto_reply_rules" in data else current["auto_reply_rules"]
 
     save_bot_config({
         "bot_token": new_token,
         "auto_reply_enabled": enabled,
         "auto_reply_text": reply_text,
         "denied_text": denied_text,
+        "auto_reply_rules": rules,
     })
-    return jsonify({"ok": True, "message": "বট ও অটো-রিপ্লাই সেটিংস সেভ হয়েছে।"})
+    return jsonify({
+        "ok": True,
+        "message": "বট ও অটো-রিপ্লাই সেটিংস সেভ হয়েছে।",
+        "auto_reply_rules": rules,
+    })
 
 
 @app.route("/api/set-webhook", methods=["POST"])
@@ -830,6 +923,7 @@ def telegram_webhook():
     msg = update.get("message") or update.get("edited_message") or {}
     sender = msg.get("from") or {}
     chat = msg.get("chat") or {}
+    msg_text = str(msg.get("text") or "")
 
     user_id = str(sender.get("id") or "").strip()
     chat_id = chat.get("id")
@@ -844,7 +938,7 @@ def telegram_webhook():
 
     allowed = get_allowed_users()
     if user_id in allowed:
-        text_to_send = cfg["auto_reply_text"]
+        text_to_send = resolve_auto_reply(msg_text, cfg)
     else:
         text_to_send = cfg["denied_text"]
 
@@ -853,239 +947,6 @@ def telegram_webhook():
         "text": text_to_send,
     })
     return jsonify({"ok": True})
-
-
-@app.route("/logout", methods=["GET"])
-def logout():
-    session.clear()
-    flash("আপনি সফলভাবে লগআউট হয়েছেন।", "success")
-    return redirect(url_for("auth_page", tab="login"))
-
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "5000"))
-    app.run(host="0.0.0.0", port=port)form>
-      </div>
-
-      <div class="form-box {{ 'active' if active_tab == 'register' else '' }}" id="box-register">
-        <form method="post" action="{{ url_for('register') }}">
-          <div class="field">
-            <label for="reg-username">নতুন ইউজার্নেম</label>
-            <input type="text" id="reg-username" name="username" placeholder="কমপক্ষে ৩ অক্ষরের ইউজার্নেম" required>
-          </div>
-          <div class="field">
-            <label for="reg-password">নতুন পাসওয়ার্ড</label>
-            <input type="password" id="reg-password" name="password" placeholder="কমপক্ষে ৬ অক্ষরের পাসওয়ার্ড" required>
-          </div>
-          <div class="field">
-            <label for="reg-confirm">পাসওয়ার্ড নিশ্চিত করুন</label>
-            <input type="password" id="reg-confirm" name="confirm_password" placeholder="আবার একই পাসওয়ার্ড লিখুন" required>
-          </div>
-          <button type="submit" class="btn">অ্যাকাউন্ট রেজিস্ট্রেশন করুন</button>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <script>
-    function switchTab(tab) {
-      const isLogin = tab === 'login';
-      document.getElementById('tab-login').classList.toggle('active', isLogin);
-      document.getElementById('tab-register').classList.toggle('active', !isLogin);
-      document.getElementById('box-login').classList.toggle('active', isLogin);
-      document.getElementById('box-register').classList.toggle('active', !isLogin);
-    }
-  </script>
-</body>
-</html>
-"""
-
-DASHBOARD_TEMPLATE = """
-<!doctype html>
-<html lang="bn">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ brand_title }}</title>
-  <style>{{ styles }}</style>
-</head>
-<body>
-  <div class="container">
-    <div class="panel">
-      <div class="topbar">
-        <div>
-          <div class="status-pill">● সিস্টেম লাইভ | {{ current_user }}</div>
-        </div>
-        <a class="logout-link" href="{{ url_for('logout') }}">লগআউট</a>
-      </div>
-
-      <h1 class="brand-title">{{ brand_title }}</h1>
-      <p class="subtitle">ড্যাশবোর্ডে লগইন সফল হয়েছে। নিচ থেকে সম্মতিপ্রাপ্ত Telegram user ID পরিচালনা করুন।</p>
-
-      {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-          {% for category, msg in messages %}
-            <div class="alert alert-{{ 'success' if category == 'success' else 'error' }}">{{ msg }}</div>
-          {% endfor %}
-        {% endif %}
-      {% endwith %}
-
-      <div class="section-card">
-        <h2 class="section-title">সম্মতিপ্রাপ্ত Telegram user ID</h2>
-        <p class="subtitle" style="margin-bottom: 10px;">বট শুধু এই তালিকায় থাকা এবং সম্মতি দেওয়া ব্যক্তিদের উত্তর দেবে।</p>
-
-        <form method="post" action="{{ url_for('add_telegram_user') }}" class="inline-form">
-          <input type="text" name="telegram_user_id" inputmode="numeric" pattern="[0-9]+" placeholder="যেমন: 123456789" required>
-          <button type="submit" class="btn btn-sm">যুক্ত করুন</button>
-        </form>
-
-        {% if allowed_users %}
-          <ul class="id-list">
-            {% for uid in allowed_users %}
-              <li class="id-item">
-                <span>{{ uid }}</span>
-                <form method="post" action="{{ url_for('remove_telegram_user') }}" style="margin:0;">
-                  <input type="hidden" name="telegram_user_id" value="{{ uid }}">
-                  <button type="submit" class="btn btn-sm btn-danger">মুছুন</button>
-                </form>
-              </li>
-            {% endfor %}
-          </ul>
-        {% else %}
-          <p class="empty-note">এখনও কোনো Telegram user ID যুক্ত করা হয়নি।</p>
-        {% endif %}
-      </div>
-    </div>
-  </div>
-</body>
-</html>
-"""
-
-
-@app.route("/", methods=["GET"])
-def index():
-    if session.get("logged_in_user"):
-        return redirect(url_for("dashboard"))
-    return redirect(url_for("auth_page"))
-
-
-@app.route("/auth", methods=["GET"])
-def auth_page():
-    if session.get("logged_in_user"):
-        return redirect(url_for("dashboard"))
-    tab = request.args.get("tab", "login")
-    if tab not in ("login", "register"):
-        tab = "login"
-    return render_template_string(
-        AUTH_TEMPLATE,
-        brand_title=BRAND_TITLE,
-        styles=BASE_STYLES,
-        active_tab=tab,
-    )
-
-
-@app.route("/login", methods=["POST"])
-def login():
-    username = (request.form.get("username") or "").strip()
-    password = request.form.get("password") or ""
-
-    if not username or not password:
-        flash("ইউজার্নেম এবং পাসওয়ার্ড উভয়ই দিন।", "error")
-        return redirect(url_for("auth_page", tab="login"))
-
-    users = get_users()
-    stored_hash = users.get(username)
-
-    valid_registered_user = bool(stored_hash and _verify_password(password, stored_hash))
-    valid_env_admin = bool(
-        ADMIN_PASSWORD
-        and username.lower() in ("admin", "mizan")
-        and hmac.compare_digest(password, ADMIN_PASSWORD)
-    )
-
-    if valid_registered_user or valid_env_admin:
-        session.clear()
-        session["logged_in_user"] = username
-        flash("ড্যাশবোর্ডে লগইন সফল হয়েছে।", "success")
-        return redirect(url_for("dashboard"))
-
-    flash("ইউজার্নেম অথবা পাসওয়ার্ড সঠিক নয়।", "error")
-    return redirect(url_for("auth_page", tab="login"))
-
-
-@app.route("/register", methods=["POST"])
-def register():
-    username = (request.form.get("username") or "").strip()
-    password = request.form.get("password") or ""
-    confirm_password = request.form.get("confirm_password") or ""
-
-    if len(username) < 3:
-        flash("ইউজার্নেম অন্তত ৩ অক্ষরের হতে হবে।", "error")
-        return redirect(url_for("auth_page", tab="register"))
-
-    if len(password) < 6:
-        flash("পাসওয়ার্ড অন্তত ৬ অক্ষরের হতে হবে।", "error")
-        return redirect(url_for("auth_page", tab="register"))
-
-    if password != confirm_password:
-        flash("দুটি পাসওয়ার্ড এক হয়নি। আবার চেষ্টা করুন।", "error")
-        return redirect(url_for("auth_page", tab="register"))
-
-    users = get_users()
-    if username in users or username.lower() in ("admin", "mizan"):
-        flash("এই ইউজার্নেমটি ইতিমধ্যে ব্যবহৃত হচ্ছে। অন্য একটি ইউজার্নেম দিন।", "error")
-        return redirect(url_for("auth_page", tab="register"))
-
-    users[username] = _hash_password(password)
-    save_users(users)
-
-    session.clear()
-    session["logged_in_user"] = username
-    flash("রেজিস্ট্রেশন সফল হয়েছে! আপনার অ্যাকাউন্টে লগইন করা হয়েছে।", "success")
-    return redirect(url_for("dashboard"))
-
-
-@app.route("/dashboard", methods=["GET"])
-@login_required
-def dashboard():
-    return render_template_string(
-        DASHBOARD_TEMPLATE,
-        brand_title=BRAND_TITLE,
-        styles=BASE_STYLES,
-        current_user=session.get("logged_in_user"),
-        allowed_users=get_allowed_users(),
-    )
-
-
-@app.route("/users/add", methods=["POST"])
-@login_required
-def add_telegram_user():
-    raw_id = (request.form.get("telegram_user_id") or "").strip()
-    if not raw_id.isdigit():
-        flash("সঠিক সংখ্যাযুক্ত Telegram user ID দিন।", "error")
-        return redirect(url_for("dashboard"))
-
-    allowed = get_allowed_users()
-    if raw_id in allowed:
-        flash("এই Telegram user ID ইতিমধ্যে তালিকায় আছে।", "error")
-        return redirect(url_for("dashboard"))
-
-    allowed.append(raw_id)
-    save_allowed_users(allowed)
-    flash(f"Telegram user ID ({raw_id}) সফলভাবে যুক্ত হয়েছে।", "success")
-    return redirect(url_for("dashboard"))
-
-
-@app.route("/users/remove", methods=["POST"])
-@login_required
-def remove_telegram_user():
-    raw_id = (request.form.get("telegram_user_id") or "").strip()
-    allowed = get_allowed_users()
-    if raw_id in allowed:
-        allowed.remove(raw_id)
-        save_allowed_users(allowed)
-        flash(f"Telegram user ID ({raw_id}) তালিকা থেকে মুছে ফেলা হয়েছে।", "success")
-    return redirect(url_for("dashboard"))
 
 
 @app.route("/logout", methods=["GET"])
