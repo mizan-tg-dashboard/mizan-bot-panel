@@ -71,6 +71,36 @@ def save_users(users: dict) -> None:
     _save_json(USERS_FILE, users)
 
 
+def _default_menus() -> list[dict]:
+    return [
+        {
+            "label": "❓ প্রশ্ন ১: সেবা কী কী?",
+            "question": "আমাদের প্রধান সেবাগুলো কী কী?",
+            "answer": f"{BRAND_TITLE} থেকে আপনি প্রয়োজনীয় তথ্য, নির্দেশনা ও সরাসরি সাপোর্ট পাবেন।",
+        },
+        {
+            "label": "❓ প্রশ্ন ২: কীভাবে শুরু করব?",
+            "question": "বট বা সেবা কীভাবে ব্যবহার শুরু করব?",
+            "answer": "নিচের মেনুগুলো থেকে আপনার পছন্দের প্রশ্নে চাপ দিন অথবা সরাসরি মেসেজ লিখে পাঠান।",
+        },
+        {
+            "label": "❓ প্রশ্ন ৩: সময়সূচি কখন?",
+            "question": "সাপোর্ট বা সেবা কখন পাওয়া যায়?",
+            "answer": "প্রতিদিন সকাল ৯টা থেকে রাত ১১টা পর্যন্ত উত্তর ও সহায়তা দেওয়া হয়।",
+        },
+        {
+            "label": "❓ প্রশ্ন ৪: যোগাযোগ কীভাবে?",
+            "question": "সরাসরি যোগাযোগ করার উপায় কী?",
+            "answer": "এই চ্যাটেই আপনার প্রশ্ন বা মেসেজ লিখে পাঠিয়ে দিন, আমরা দ্রুত রিপ্লাই দেব।",
+        },
+        {
+            "label": "❓ প্রশ্ন ৫: নিয়মাবলী",
+            "question": "ব্যবহারের সাধারণ নিয়মাবলী কী?",
+            "answer": "ভদ্র ও স্পষ্টভাবে আপনার প্রশ্ন লিখুন এবং অপ্রয়োজনীয় স্প্যাম মেসেজ এড়িয়ে চলুন।",
+        },
+    ]
+
+
 def get_bot_setup() -> dict:
     d = _load_json(BOT_SETUP_FILE, {})
     if not isinstance(d, dict):
@@ -83,12 +113,46 @@ def get_bot_setup() -> dict:
             s = str(x).strip()
             if s.isdigit() and s not in ids:
                 ids.append(s)
+
+    default_start_msgs = [
+        f"আসসালামু আলাইকুম! {BRAND_TITLE} বটে আপনাকে স্বাগতম।",
+        "নিচে কয়েকটি মেনু দেওয়া আছে—যে প্রশ্নের উত্তর জানতে চান সেই মেনুতে চাপ দিন।",
+        "মেনুতে চাপ দিলেই অটো প্রশ্ন ও তার উত্তর সঙ্গে সঙ্গে চলে আসবে।",
+    ]
+    raw_start = d.get("start_messages")
+    start_msgs = []
+    if isinstance(raw_start, list):
+        for m in raw_start:
+            s = str(m).strip()
+            if s:
+                start_msgs.append(s)
+    if not start_msgs:
+        start_msgs = default_start_msgs
+
+    defaults = _default_menus()
+    raw_menus = d.get("menus")
+    menus = []
+    if isinstance(raw_menus, list):
+        for idx in range(5):
+            base = defaults[idx]
+            item = raw_menus[idx] if idx < len(raw_menus) and isinstance(raw_menus[idx], dict) else {}
+            lbl = (str(item.get("label") or "")).strip()
+            if idx < 4 and not lbl:
+                lbl = base["label"]
+            q = (str(item.get("question") or "")).strip() or base["question"]
+            a = (str(item.get("answer") or "")).strip() or base["answer"]
+            menus.append({"label": lbl, "question": q, "answer": a})
+    else:
+        menus = defaults
+
     return {
         "bot_token": token,
         "allowed_user_ids": ids,
         "auto_reply_enabled": bool(d.get("auto_reply_enabled", True)),
+        "start_messages": start_msgs,
+        "menus": menus,
         "auto_reply_message": (str(d.get("auto_reply_message") or "")).strip()
-        or f"স্বাগতম! {BRAND_TITLE} বট থেকে আপনার মেসেজটি গৃহীত হয়েছে।",
+        or f"ধন্যবাদ! {BRAND_TITLE} বট থেকে আপনার মেসেজটি গৃহীত হয়েছে।",
         "unauthorized_message": (str(d.get("unauthorized_message") or "")).strip()
         or "দুঃখিত, আপনার Telegram ID অনুমোদিত তালিকায় নেই।",
     }
@@ -109,11 +173,14 @@ def add_message_log(entry: dict) -> None:
     _save_json(MESSAGES_FILE, logs[:40])
 
 
-def send_telegram_message(token: str, chat_id, text: str) -> tuple[bool, str]:
+def send_telegram_message(token: str, chat_id, text: str, reply_markup: dict | None = None) -> tuple[bool, str]:
     if not token:
         return False, "Bot Token সেট করা নেই।"
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
+    body = {"chat_id": chat_id, "text": text}
+    if reply_markup is not None:
+        body["reply_markup"] = reply_markup
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
@@ -134,6 +201,21 @@ def send_telegram_message(token: str, chat_id, text: str) -> tuple[bool, str]:
         return False, err
     except Exception as e:
         return False, str(e)
+
+
+def build_menu_keyboard(cfg: dict) -> dict:
+    active_labels = [m["label"] for m in (cfg.get("menus") or []) if (m.get("label") or "").strip()]
+    rows = []
+    for i in range(0, len(active_labels), 2):
+        pair = [{"text": active_labels[i]}]
+        if i + 1 < len(active_labels):
+            pair.append({"text": active_labels[i + 1]})
+        rows.append(pair)
+    return {
+        "keyboard": rows,
+        "resize_keyboard": True,
+        "one_time_keyboard": False,
+    }
 
 
 def set_telegram_webhook(token: str, webhook_url: str) -> tuple[bool, str]:
@@ -182,7 +264,7 @@ COMMON_CSS = (
     "  color: #0f172a;\n"
     "}\n"
     ".wrap {\n"
-    "  max-width: 560px;\n"
+    "  max-width: 600px;\n"
     "  margin: 0 auto;\n"
     "  background: #ffffff;\n"
     "  border: 1px solid #cbd5e1;\n"
@@ -214,7 +296,12 @@ COMMON_CSS = (
     "  border-radius: 12px; padding: 15px; margin-bottom: 15px;\n"
     "}\n"
     ".card h2 { margin: 0 0 8px; font-size: 16px; color: #0f172a; font-weight: 800; }\n"
-    "label { display: block; margin: 12px 0 6px; font-size: 13px; font-weight: 700; color: #0f172a; }\n"
+    ".menu-box {\n"
+    "  background: #ffffff; border: 1px solid #cbd5e1;\n"
+    "  border-radius: 10px; padding: 12px; margin-top: 12px;\n"
+    "}\n"
+    ".menu-box-title { font-size: 14px; font-weight: 800; color: #1d4ed8; margin-bottom: 4px; }\n"
+    "label { display: block; margin: 10px 0 5px; font-size: 13px; font-weight: 700; color: #0f172a; }\n"
     "input[type=\"text\"], input[type=\"password\"], textarea {\n"
     "  width: 100%; padding: 10px 12px; border-radius: 8px;\n"
     "  border: 1.5px solid #475569; background: #ffffff; color: #0f172a;\n"
@@ -226,7 +313,7 @@ COMMON_CSS = (
     "input[type=\"text\"]:focus, input[type=\"password\"]:focus, textarea:focus {\n"
     "  outline: none; border-color: #2481cf; box-shadow: 0 0 0 3px rgba(36, 129, 207, 0.18);\n"
     "}\n"
-    "textarea { min-height: 90px; resize: vertical; }\n"
+    "textarea { min-height: 68px; resize: vertical; }\n"
     "button {\n"
     "  margin-top: 12px; padding: 10px 14px; border: 1px solid #2481cf;\n"
     "  border-radius: 8px; font-size: 14px; font-weight: 700; cursor: pointer;\n"
@@ -315,7 +402,7 @@ BOT_PAGE = (
     '<a class="nav-btn" href="{{ url_for(\'messages_page\') }}">আপনার মেসেজ</a>'
     '<a class="nav-btn danger" href="{{ url_for(\'logout\') }}">লগআউট</a>'
     '</div></div><h1 class="brand">{{ brand }}</h1>'
-    '<p class="sub">ধাপ ২: টেলিগ্রাম বট টোকেন ও অনুমোদিত Telegram User ID সেট করুন, তারপর পরের পেজে গিয়ে আপনার মেসেজ সেট করুন।</p>'
+    '<p class="sub">ধাপ ২: টেলিগ্রাম বট টোকেন ও অনুমোদিত Telegram User ID সেট করুন, তারপর পরের পেজে গিয়ে মেনু ও অটো প্রশ্ন-উত্তর সেট করুন।</p>'
     "{% with msgs = get_flashed_messages(with_categories=true) %}"
     "{% for cat, m in msgs %}"
     '<div class="flash {{ \'success\' if cat == \'success\' else \'error\' }}">{{ m }}</div>'
@@ -337,39 +424,57 @@ BOT_PAGE = (
     '<input type="hidden" name="user_id" value="{{ uid }}">'
     '<button type="submit" class="btn-del">মুছুন</button></form></li>'
     "{% endfor %}</ul>{% else %}"
-    '<p class="sub" style="margin:10px 0 0;">এখনও কোনো Telegram User ID যুক্ত করা হয়নি।</p>{% endif %}</div>'
-    '<a class="next-link" href="{{ url_for(\'messages_page\') }}">পরের পেজ: আপনার মেসেজ →</a></div></body></html>'
+    '<p class="sub" style="margin:10px 0 0;">এখনও কোনো Telegram User ID যুক্ত করা হয়নি (ফাঁকা থাকলে সবার জন্য উন্মুক্ত)।</p>{% endif %}</div>'
+    '<a class="next-link" href="{{ url_for(\'messages_page\') }}">পরের পেজ: মেনু ও অটো প্রশ্ন-উত্তর →</a></div></body></html>'
 )
 
 MESSAGES_PAGE = (
     '<!doctype html><html lang="bn"><head><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width, initial-scale=1">'
-    "<title>{{ brand }} - আপনার মেসেজ</title><style>{{ css }}</style></head><body>"
+    "<title>{{ brand }} - মেনু ও অটো প্রশ্ন-উত্তর</title><style>{{ css }}</style></head><body>"
     '<div class="wrap"><div class="nav"><span class="pill">● {{ user }}</span><div class="nav-links">'
     '<a class="nav-btn" href="{{ url_for(\'bot_setup_page\') }}">← বট ও আইডি</a>'
     '<a class="nav-btn active" href="{{ url_for(\'messages_page\') }}">আপনার মেসেজ</a>'
     '<a class="nav-btn danger" href="{{ url_for(\'logout\') }}">লগআউট</a>'
     '</div></div><h1 class="brand">{{ brand }}</h1>'
-    '<p class="sub">ধাপ ৩: বটে মেসেজ এলে আপনার সেট করা অটো-রিপ্লাই মেসেজ স্বয়ংক্রিয়ভাবে যাবে।</p>'
+    '<p class="sub">ধাপ ৩: ৪–৫টি মেনু সেট করুন। কেউ মেনুতে চাপ দিলে সেই মেনুর অটো প্রশ্ন ও আপনার সেট করা উত্তর যাবে।</p>'
     "{% with msgs = get_flashed_messages(with_categories=true) %}"
     "{% for cat, m in msgs %}"
     '<div class="flash {{ \'success\' if cat == \'success\' else \'error\' }}">{{ m }}</div>'
     "{% endfor %}{% endwith %}"
-    '<div class="card"><h2>আপনার অটো-রিপ্লাই মেসেজ</h2>'
-    '<form method="post" action="{{ url_for(\'save_messages_action\') }}">'
+    '<div class="card"><form method="post" action="{{ url_for(\'save_messages_action\') }}">'
     '<label style="display:flex;align-items:center;gap:8px;margin-top:4px;">'
     '<input type="checkbox" name="auto_reply_enabled" {{ \'checked\' if cfg.auto_reply_enabled else \'\' }}>'
-    "<span>অটো-রিপ্লাই সক্রিয় রাখুন</span></label>"
-    "<label>অনুমোদিত Telegram ID থেকে মেসেজ এলে আপনার উত্তর</label>"
+    "<span>অটো প্রশ্ন ও রিপ্লাই সক্রিয় রাখুন</span></label>"
+    "<h2 style=\"margin-top:14px;\">/start দিলে শুরুতে যে মেসেজগুলো যাবে</h2>"
+    "<label>/start মেসেজ ১</label>"
+    '<textarea name="start_msg_1" required>{{ cfg.start_messages[0] if cfg.start_messages|length > 0 else "" }}</textarea>'
+    "<label>/start মেসেজ ২</label>"
+    '<textarea name="start_msg_2" required>{{ cfg.start_messages[1] if cfg.start_messages|length > 1 else "" }}</textarea>'
+    "<label>/start মেসেজ ৩</label>"
+    '<textarea name="start_msg_3">{{ cfg.start_messages[2] if cfg.start_messages|length > 2 else "" }}</textarea>'
+    "<h2 style=\"margin-top:18px;\">মেনুসমূহ, অটো প্রশ্ন ও উত্তর (৪–৫টি মেনু)</h2>"
+    "{% for m in cfg.menus %}{% set i = loop.index %}"
+    '<div class="menu-box">'
+    '<div class="menu-box-title">মেনু {{ i }}{% if i == 5 %} (ঐচ্ছিক — খালি রাখলে ৪টি মেনু থাকবে){% endif %}</div>'
+    "<label>মেনু বাটনের নাম</label>"
+    '<input type="text" name="menu_label_{{ i }}" value="{{ m.label }}" {% if i <= 4 %}required{% endif %}>'
+    "<label>অটো প্রশ্ন (মেনুতে চাপলে এই প্রশ্ন দেখাবে)</label>"
+    '<input type="text" name="menu_question_{{ i }}" value="{{ m.question }}" {% if i <= 4 %}required{% endif %}>'
+    "<label>এই প্রশ্নের উত্তর (যে উত্তর বট পাঠাবে)</label>"
+    '<textarea name="menu_answer_{{ i }}" {% if i <= 4 %}required{% endif %}>{{ m.answer }}</textarea>'
+    "</div>{% endfor %}"
+    "<h2 style=\"margin-top:18px;\">মেনুর বাইরে সাধারণ মেসেজ এলে উত্তর</h2>"
+    "<label>অনুমোদিত ID থেকে অন্য মেসেজ এলে উত্তর</label>"
     '<textarea name="auto_reply_message" required>{{ cfg.auto_reply_message }}</textarea>'
     "<label>অনুমোদিত তালিকার বাইরের ID থেকে মেসেজ এলে উত্তর</label>"
     '<input type="text" name="unauthorized_message" value="{{ cfg.unauthorized_message }}" required>'
-    '<button type="submit">মেসেজ সেভ করুন</button></form></div>'
-    '<div class="card"><h2>সাম্প্রতিক বট মেসেজ লগ</h2>'
+    '<button type="submit">সব মেনু, প্রশ্ন ও উত্তর সেভ করুন</button></form></div>'
+    '<div class="card"><h2>সাম্প্রতিক মেসেজ লগ</h2>'
     "{% if logs %}{% for item in logs %}"
     '<div class="log-item"><div class="log-meta">{{ item.time }} | ID: {{ item.user_id }} | {{ item.status }}</div>'
-    "<div><strong>মেসেজ:</strong> {{ item.incoming }}</div>"
-    "<div><strong>রিপ্লাই:</strong> {{ item.reply }}</div></div>"
+    "<div><strong>চাপ দেওয়া মেনু/মেসেজ:</strong> {{ item.incoming }}</div>"
+    "<div><strong>পাঠানো প্রশ্ন ও উত্তর:</strong> {{ item.reply }}</div></div>"
     "{% endfor %}{% else %}"
     '<p class="sub" style="margin:0;">এখনও কোনো মেসেজ লগ হয়নি।</p>{% endif %}</div></div></body></html>'
 )
@@ -520,14 +625,41 @@ def messages_page():
 def save_messages_action():
     cfg = get_bot_setup()
     cfg["auto_reply_enabled"] = bool(request.form.get("auto_reply_enabled"))
+
+    start_list = []
+    for key in ("start_msg_1", "start_msg_2", "start_msg_3"):
+        val = (request.form.get(key) or "").strip()
+        if val:
+            start_list.append(val)
+    if start_list:
+        cfg["start_messages"] = start_list
+
+    defaults = _default_menus()
+    updated_menus = []
+    for idx in range(5):
+        i = idx + 1
+        base = defaults[idx]
+        lbl = (request.form.get(f"menu_label_{i}") or "").strip()
+        q = (request.form.get(f"menu_question_{i}") or "").strip()
+        a = (request.form.get(f"menu_answer_{i}") or "").strip()
+        if idx < 4 and not lbl:
+            lbl = base["label"]
+        if not q:
+            q = base["question"]
+        if not a:
+            a = base["answer"]
+        updated_menus.append({"label": lbl, "question": q, "answer": a})
+    cfg["menus"] = updated_menus
+
     reply_msg = (request.form.get("auto_reply_message") or "").strip()
     unauth_msg = (request.form.get("unauthorized_message") or "").strip()
     if reply_msg:
         cfg["auto_reply_message"] = reply_msg
     if unauth_msg:
         cfg["unauthorized_message"] = unauth_msg
+
     save_bot_setup(cfg)
-    flash("আপনার মেসেজ সেটিংস সেভ হয়েছে।", "success")
+    flash("সব মেনু, অটো প্রশ্ন ও উত্তর সেভ হয়েছে।", "success")
     return redirect(url_for("messages_page"))
 
 
@@ -539,7 +671,8 @@ def webhook():
     chat = msg.get("chat") or {}
     user_id = str(sender.get("id") or "").strip()
     chat_id = chat.get("id")
-    incoming_text = str(msg.get("text") or "[মিডিয়া/অন্যান্য মেসেজ]")
+    raw_text = msg.get("text")
+    incoming_text = str(raw_text if raw_text is not None else "[মিডিয়া/অন্যান্য মেসেজ]")
 
     if not user_id or chat_id is None:
         return "ok", 200
@@ -548,16 +681,60 @@ def webhook():
     if not cfg["bot_token"] or not cfg["auto_reply_enabled"]:
         return "ok", 200
 
-    allowed = user_id in cfg["allowed_user_ids"]
-    reply_text = cfg["auto_reply_message"] if allowed else cfg["unauthorized_message"]
-    ok, status_msg = send_telegram_message(cfg["bot_token"], chat_id, reply_text)
+    allowed = not cfg["allowed_user_ids"] or (user_id in cfg["allowed_user_ids"])
+    keyboard = build_menu_keyboard(cfg)
 
+    if not allowed:
+        reply_text = cfg["unauthorized_message"]
+        ok, status_msg = send_telegram_message(cfg["bot_token"], chat_id, reply_text)
+        add_message_log({
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "user_id": user_id,
+            "incoming": incoming_text,
+            "reply": reply_text,
+            "status": "অননুমোদিত (" + status_msg + ")",
+        })
+        return "ok", 200
+
+    clean_text = incoming_text.strip()
+
+    if clean_text == "/start":
+        sent_parts = []
+        last_status = "পাঠানো হয়েছে"
+        total = len(cfg["start_messages"])
+        for idx, part in enumerate(cfg["start_messages"]):
+            markup = keyboard if idx == total - 1 else None
+            ok, st = send_telegram_message(cfg["bot_token"], chat_id, part, reply_markup=markup)
+            last_status = st
+            sent_parts.append(part)
+        add_message_log({
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "user_id": user_id,
+            "incoming": incoming_text,
+            "reply": f"[{len(sent_parts)}টি /start মেসেজ + মেনু] " + " | ".join(sent_parts),
+            "status": "অনুমোদিত (" + last_status + ")",
+        })
+        return "ok", 200
+
+    matched_menu = None
+    for m in cfg.get("menus") or []:
+        lbl = (m.get("label") or "").strip()
+        if lbl and clean_text == lbl:
+            matched_menu = m
+            break
+
+    if matched_menu:
+        reply_text = f"❓ প্রশ্ন: {matched_menu['question']}\n\n✅ উত্তর: {matched_menu['answer']}"
+    else:
+        reply_text = cfg["auto_reply_message"]
+
+    ok, status_msg = send_telegram_message(cfg["bot_token"], chat_id, reply_text, reply_markup=keyboard)
     add_message_log({
         "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "user_id": user_id,
         "incoming": incoming_text,
         "reply": reply_text,
-        "status": "অনুমোদিত (" + status_msg + ")" if allowed else "অননুমোদিত (" + status_msg + ")",
+        "status": "অনুমোদিত (" + status_msg + ")",
     })
     return "ok", 200
 
